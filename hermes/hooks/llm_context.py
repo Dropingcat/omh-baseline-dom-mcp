@@ -29,17 +29,21 @@ def _python():
     return os.environ.get("DOM_PYTHON") or os.environ.get("PYTHON_BIN") or sys.executable
 
 
-def _run(script, args, input_text="", timeout=60):
+def _run(script, args, input_text="", timeout=60, directory=None):
     """Run a hook script and return its stdout."""
     try:
+        env = {**os.environ, "PYTHONPATH": str(HERMES_ROOT.parent)}
+        if directory:
+            env["DOM_DIRECTORY"] = str(directory)
+            env["DOM_RUNTIME_ROOT"] = str(Path(directory).parent)
         result = subprocess.run(
             [_python(), "-B", str(script)] + args,
             input=input_text,
             capture_output=True,
             text=True,
             timeout=timeout,
-            env={**os.environ, "HERMES_HOME": os.environ.get("HERMES_HOME", ""),
-                 "PYTHONPATH": str(HERMES_ROOT.parent)},
+            cwd=str(HERMES_ROOT.parent),
+            env=env,
         )
         return result.stdout.strip()
     except subprocess.TimeoutExpired:
@@ -65,8 +69,9 @@ def build_context(user_message="", session_id="", is_first_turn=False):
 
     # 1. Duty cycle: run plan_check_hook on every turn
     plan_check = HOOKS_DIR / "plan_check_hook.py"
+    directory = os.environ.get("DOM_DIRECTORY", "")
     if plan_check.exists():
-        output = _run(plan_check, [], user_message or "")
+        output = _run(plan_check, [directory] if directory else [], user_message or "", directory=directory or None)
         if output:
             try:
                 data = json.loads(output)
@@ -74,8 +79,23 @@ def build_context(user_message="", session_id="", is_first_turn=False):
                 if note:
                     context_parts.append(note)
             except (ValueError, TypeError):
-                if output:
-                    context_parts.append(output)
+                if output.strip():
+                    context_parts.append(output.strip())
+    
+    # Always add a brief DOM status header if nothing else was injected
+    if not context_parts and directory:
+        try:
+            import sqlite3
+            db = Path(directory) / "dom.sqlite3"
+            if db.exists():
+                conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=2)
+                rev = conn.execute("SELECT source_revision FROM plan_projection_state").fetchone()
+                claims = conn.execute("SELECT COUNT(*) FROM claims").fetchone()
+                conn.close()
+                status = f"[DOM plan {rev[0] if rev else '?'}, {claims[0]} claims]"
+                context_parts.append(status)
+        except Exception:
+            pass
 
     # 2. First turn: run plan_hook to ingest any pending plan
     if is_first_turn:
