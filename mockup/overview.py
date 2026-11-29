@@ -253,6 +253,24 @@ def _collect(conn, branch, limit, warnings):
                      'goal_confirmed': bool(row['goal_confirmed']), 'branch': row['branch'], 'created_at': row['created_at']}
                     if row else None)
         project_root = _section(warnings, 'project_root', read_root, None)
+    # ---- plan_projection_state ----------------------------------------------------
+    plan_projection = None
+    if 'plan_projection_state' in tables:
+        def read_proj():
+            row = conn.execute('SELECT source, source_revision, last_checked_at, last_changed_at FROM plan_projection_state WHERE id=1').fetchone()
+            return dict(row) if row else None
+        plan_projection = _section(warnings, 'plan_projection', read_proj, None)
+    # ---- plan_tree ---------------------------------------------------------------
+    plan_tree = None
+    if 'plan_tasks' in tables and 'plan_branches' in tables:
+        def read_ptree():
+            tree = []
+            seen_branches = set()
+            for r in conn.execute('SELECT pb.branch, pt.title, pt.plan_task_id FROM plan_branches pb JOIN plan_tasks pt ON pt.plan_task_id=pb.plan_task_id ORDER BY pb.branch'):
+                b = r[0]; seen_branches.add(b)
+                tree.append({'branch': b, 'plan_task_id': r[2], 'title': str(r[1])[:120] if r[1] else ''})
+            return {'items': tree, 'total': len(tree), 'in_heads': sum(1 for b in seen_branches if any(b == h[0] for h in heads))}
+        plan_tree = _section(warnings, 'plan_tree', read_ptree, None)
     adoptions = []
     if 'adoptions' in tables:
         def read_adoptions():
