@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 SCHEMA = 'dom_overview/v1'
-KNOWN_USER_VERSIONS = (2, 3)        # storage.SCHEMA_VERSION (3 since WR-ADD); kept literal: no import of product code
+KNOWN_USER_VERSIONS = (2, 3, 4, 5, 6)  # storage.SCHEMA_VERSION (3 since WR-ADD, 6 for opencode fork)
 DEFAULT_LIMIT = 200
 MAX_LIMIT = 1000
 PREVIEW_CHARS = 160
