@@ -21,12 +21,18 @@ class Context:
     task: str=TASK
     policy: str=POLICY
 
-def fixture_context(role='author',simulation=True,branches=('AA','AB'),profile='strict'):
+PRODUCT_ROLES={'owner':{'submit','review','admit'},'author':{'submit'},'reviewer':{'review','admit'}}
+
+def fixture_context(role='author',simulation=True,branches=('AA','AB'),profile='strict',principal=None,root=None):
     if profile=='lite':
-        # local_single_owner: one trusted owner identity chosen by the launcher
-        # (never by a tool argument).  It may submit, review and admit; the
-        # review it records is labelled review_level='self'.  No 'owner' capability.
-        return Context('lite-owner','root-lite',frozenset({'submit','review','admit'}),frozenset(branches),simulation,profile='lite')
+        # The product: identity is a launch fact (never a tool argument).  The
+        # default is one local owner who may submit, review and admit; a review
+        # by the author's own root is labelled review_level='self'.  A second
+        # launch with another --principal (the user, a local agent) is an
+        # independent reviewer: its root differs.
+        caps=PRODUCT_ROLES.get(role if principal or role in ('reviewer','owner') else 'owner',PRODUCT_ROLES['owner'])
+        name=principal or 'lite-owner'
+        return Context(name,root or ('root-lite' if principal is None else 'root-'+name),frozenset(caps),frozenset(branches),simulation,profile='lite')
     mapping={'author':('demo-author','root-A',{'submit'}),'helper':('demo-helper','root-A',{'submit','review','admit'}),'reviewer':('demo-reviewer','root-B',{'review','admit'}),'owner':('demo-owner','root-C',{'submit','review','admit','owner'})}
     p,r,c=mapping.get(role,('unknown','unknown',set()))
     return Context(p,r,frozenset(c),frozenset(branches),simulation)

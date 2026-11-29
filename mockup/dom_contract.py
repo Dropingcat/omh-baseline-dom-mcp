@@ -32,6 +32,24 @@ def valid_commit_ref(value):
         if key in value and (type(value[key]) is not typ or not value[key]): return False
     return True
 
+# Claim anatomy (docs/CLAIM_ANATOMY_AND_LINK_MARKERS.md M1/M2 + plan memory):
+# immutable answers to "from where / what does it refine / what for / where
+# used / which plan item".  Optional on every claim type; closed shape.
+ANATOMY_FIELDS={'basis':list,'refines':str,'purpose':str,'usage':list,'keywords':list,'plan_ref':str,'supersedes':str}
+ANATOMY_LISTS=('basis','usage','keywords')
+
+def anatomy_errors(a):
+    """Field paths of a malformed anatomy block ([] when valid)."""
+    if type(a) is not dict or not a: return ['anatomy']
+    bad=[]
+    for k,v in a.items():
+        t=ANATOMY_FIELDS.get(k)
+        if t is None or type(v) is not t: bad.append('anatomy.'+str(k)); continue
+        if t is str and not v.strip(): bad.append('anatomy.'+k)
+        if t is list and (len(v)>64 or any(type(x) is not str or not x.strip() or len(x)>512 for x in v)): bad.append('anatomy.'+k)
+        if t is str and len(v)>4000: bad.append('anatomy.'+k)
+    return bad
+
 EVENTS={'comment','link','property','applicability','archive','replacement','conflict','resolve','converge','exclude'}
 EVENT_FIELDS={'local_id':str,'event_type':str,'claim_ref':str,'reason':str,'value':dict,'supersedes':str,'ref':str}
 
@@ -41,7 +59,10 @@ def check_tree(v):
     elif type(v) is int:
         if not 0<=v<=MAX_INT: raise ValueError('INVALID_NUMBER')
     elif type(v) in (list,dict):
-        if isinstance(v,dict) and any(type(k) is not str or not k.isascii() for k in v): raise ValueError('INVALID_KEY')
+        # Keys: any BMP text (Cyrillic "время" is a fine unit symbol, QA004 F-35).  Astral
+        # characters are refused: sort_keys orders by code point and JCS by UTF-16 units,
+        # which agree only inside the BMP.  ASCII-only keys hash exactly as before.
+        if isinstance(v,dict) and any(type(k) is not str or any(ord(c)>0xFFFF or 0xD800<=ord(c)<=0xDFFF for c in k) for k in v): raise ValueError('INVALID_KEY')
         for x in (v.values() if isinstance(v,dict) else v): check_tree(x)
     elif v is not None and type(v) is not bool: raise ValueError('INVALID_TYPE')
 
@@ -118,7 +139,9 @@ def validate(p,branches=('AA','AB')):
             if ev not in ('converge','exclude') and not i.get('claim_ref'): err(local,'claim_ref')
             if ev in ('applicability','exclude') and isinstance(value,dict) and value.get('branch') not in branches: err(local,'value.branch','INVALID_BRANCH')
             continue
-        fields(i,COMMON,local,'item'); typ=i.get('content_type'); known=typ in TYPE_FIELDS
+        fields(i,COMMON,local,'item',{'anatomy':dict}); typ=i.get('content_type'); known=typ in TYPE_FIELDS
+        if 'anatomy' in i:
+            for path in anatomy_errors(i['anatomy']): err(local,'item.'+path,'INVALID_TYPE')
         if not known: err(local,'content_type','INVALID_TYPE')
         m=i.get('metadata',{})
         # An unknown content_type is one error for that item, not a reason to stop

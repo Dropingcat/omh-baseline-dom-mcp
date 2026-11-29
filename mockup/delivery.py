@@ -58,7 +58,7 @@ def confirmed(c,intent):
             if raw!=canonical(expected): return None
         elif intent['kind']=='YAML_EXPORT':
             import yaml
-            snap=yaml.safe_load(raw)
+            snap=yaml.load(raw,Loader=getattr(yaml,'CSafeLoader',yaml.SafeLoader))  # F-31: C parser when present
             if not isinstance(snap,dict) or snap.get('branch')!=intent['branch'] or snap.get('revision')!=intent['revision']: return None
         else: return None
     except (ValueError,TypeError): return None
