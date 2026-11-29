@@ -356,25 +356,43 @@ def _collect(conn, branch, limit, warnings):
     return out, 'OK', out
 
 
-def build_overview(directory, branch=None, limit=DEFAULT_LIMIT, runtime_root=RUNTIME_ROOT):
-    """Return the overview record for ``directory``. Never raises."""
+def build_overview(directory, branch=None, limit=DEFAULT_LIMIT, runtime_root=RUNTIME_ROOT,
+                   allow_external=False):
+    """Return the overview record for ``directory``. Never raises.
+
+    If ``allow_external`` is True and the directory is outside ``runtime_root``, the
+    database is opened directly at the given path (which must be the DB file itself
+    or contain ``dom.sqlite3``).  External mode skips the runtime-boundary check.
+    """
     try:
         if isinstance(limit, bool) or not isinstance(limit, int):
             limit = DEFAULT_LIMIT
         limit = max(1, min(int(limit), MAX_LIMIT))
         if branch is not None and (not isinstance(branch, str) or not branch or len(branch) > 64):
             return _record('INVALID_ARGUMENT', error='branch')
+        # Try as a project-internal directory first
         try:
             run_dir = _resolve_inside_runtime(directory, runtime_root)
+            db_path = run_dir / DB_NAME
+            if db_path.exists():
+                try:
+                    db_path = _resolve_inside_runtime(db_path, runtime_root)
+                except _Refused:
+                    return _record('DIRECTORY_REFUSED', error='database must be inside the project runtime')
+            else:
+                raise _Refused()
         except _Refused:
-            return _record('DIRECTORY_REFUSED', error='directory must be inside the project runtime')
-        db_path = run_dir / DB_NAME
-        if not db_path.exists():
-            return _record('NO_DATABASE')
-        try:
-            db_path = _resolve_inside_runtime(db_path, runtime_root)
-        except _Refused:
-            return _record('DIRECTORY_REFUSED', error='database must be inside the project runtime')
+            if not allow_external:
+                return _record('DIRECTORY_REFUSED', error='directory must be inside the project runtime')
+            # External path: directory may be the DB file itself or contain dom.sqlite3
+            p = Path(directory)
+            if p.is_file():
+                db_path = p
+            elif (p / DB_NAME).is_file():
+                db_path = p / DB_NAME
+            else:
+                return _record('NO_DATABASE')
+            run_dir = db_path.parent
         if not db_path.is_file():
             return _record('NO_DATABASE')
         warnings = []
@@ -406,12 +424,15 @@ def main(argv=None):
     parser.add_argument('--directory', required=True)
     parser.add_argument('--branch', default=None)
     parser.add_argument('--limit', type=int, default=DEFAULT_LIMIT)
+    parser.add_argument('--allow-external', action='store_true',
+                        help='allow external databases outside the project runtime')
     try:
         args = parser.parse_args(argv)
     except SystemExit:
         result = _record('INVALID_ARGUMENT', error='usage')
     else:
-        result = build_overview(args.directory, args.branch, args.limit)
+        result = build_overview(args.directory, args.branch, args.limit,
+                                allow_external=args.allow_external)
     data = (json.dumps(result, ensure_ascii=False, sort_keys=True) + '\n').encode('utf-8')
     sys.stdout.buffer.write(data)
     sys.stdout.buffer.flush()
